@@ -17,6 +17,12 @@ public enum HistoryPosterSize: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Whether Playback History shows a date over each day's titles (#11800). Off by default,
+/// so the page keeps the flat grid it always had until the viewer asks for dates.
+public enum HistoryDateHeaders {
+    public static let key = "history.showsDateHeaders"
+}
+
 /// Settings → Watch Now: History and Continue Watching add the file's size and picture quality to an episode's
 /// number, read from its file name ("第1集 · 5.4GB · 2160p", #595). Off by default.
 public enum HistoryFileDetails {
