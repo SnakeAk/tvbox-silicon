@@ -5966,3 +5966,6 @@
 "The connection dropped. What was sent is kept: tap Publish to go on." = "The connection dropped. What was sent is kept: tap Publish to go on.";
 "Sending Pictures" = "Sending Pictures";
 "Checking the Layout…" = "Checking the Layout…";
+"Show Dates" = "Show Dates";
+"Filter by Date" = "Filter by Date";
+"%lld days selected" = "%lld days selected";
