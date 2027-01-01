@@ -5964,3 +5964,6 @@
 "The connection dropped. What was sent is kept: tap Publish to go on." = "网络中断了。已上传的部分会保留，再点“发布”即可继续。";
 "Sending Pictures" = "正在上传图片";
 "Checking the Layout…" = "正在审核布局…";
+"Show Dates" = "日期浮现";
+"Filter by Date" = "日期筛选";
+"%lld days selected" = "已选 %lld 天";
