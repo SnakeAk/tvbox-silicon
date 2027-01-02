@@ -9,6 +9,9 @@ struct PlaybackHistoryView: View {
     @State private var kind = HistoryKind.all
     /// The one source the page is narrowed to (#10816); nil shows them all.
     @State private var pickedSource: String?
+    /// Days the page is narrowed to by the calendar (#11800); empty shows every day.
+    @State private var pickedDays = Set<Date>()
+    @State private var pickingDays = false
     @State private var managing = false
     @State private var selected = Set<String>()
     #if !os(tvOS)
@@ -38,7 +41,8 @@ struct PlaybackHistoryView: View {
         history.entries.contains { !store.hiddenSources.contains($0.context) }
     }
     private var entries: [PlaybackHistoryEntry] {
-        visibleEntries.filter { kind.keeps($0, store: store) }
+        HistoryDayFilter.filter(visibleEntries, pickedDays: pickedDays)
+            .filter { kind.keeps($0, store: store) }
             .filter { query.isEmpty || $0.context.videoName.localizedCaseInsensitiveContains(query) || $0.context.sourceName.localizedCaseInsensitiveContains(query) }
     }
     /// The shown entries under the day each was last watched, newest day first; entries already run
@@ -89,14 +93,18 @@ struct PlaybackHistoryView: View {
                           action: L10n.text("Browse Sources"), actionSymbol: AppSection.sites.icon, perform: { store.section = .sites })
             } else {
                 content.browseSearchable(text: $query, prompt: L10n.text("Search history"))
+                    // While days are picked the page under the calendar takes no touches or focus.
+                    .disabled(pickingDays)
             }
         }
         .screenBackdrop()
+        .overlay { if pickingDays { calendarOverlay } }
+        .animation(.smooth(duration: 0.25), value: pickingDays)
         .historyDetailsDestination()
         .tabTitle(L10n.text("Playback History"))
         #if !os(tvOS)
         // The page's actions live in the bar and, while managing, on a floating bar: both are the system's Liquid Glass.
-        .toolbar { if hasEligibleHistory { barActions } }
+        .toolbar { if hasEligibleHistory && !pickingDays { barActions } }
         .safeAreaInset(edge: .bottom, spacing: 0) { if managing { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .animation(.smooth(duration: 0.25), value: managing)
         #endif
@@ -148,6 +156,15 @@ struct PlaybackHistoryView: View {
                     .accessibilityIdentifier("history.source.picked")
                 }
                 #endif
+                #if !os(tvOS)
+                if !pickedDays.isEmpty {
+                    Chip(title: L10n.text("%lld days selected", pickedDays.count), selected: true, symbol: "xmark") {
+                        selected.removeAll(); pickedDays.removeAll()
+                    }
+                    .accessibilityHint(L10n.text("Removes this filter"))
+                    .accessibilityIdentifier("history.days.picked")
+                }
+                #endif
                 if showsKindFilter { kindFilter }
                 header
                 // Grouped by the day each title was last watched, the day staying at the top while its
@@ -197,6 +214,22 @@ struct PlaybackHistoryView: View {
                 .tvFocusSection()
             }
             .pageContainer()
+        }
+        // The calendar's dim takes every touch; the page does not scroll under it.
+        .scrollDisabled(pickingDays)
+    }
+
+    /// Dim plus calendar; Done narrows the page to the picked days, cancelling changes nothing.
+    private var calendarOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea().contentShape(Rectangle())
+                .onTapGesture { pickingDays = false }
+                .accessibilityLabel(L10n.text("Cancel"))
+            HistoryCalendarView(pickedDays: pickedDays,
+                                daysWithRecords: HistoryDayFilter.daysWithRecords(visibleEntries),
+                                onDone: { days in pickedDays = days; pickingDays = false },
+                                onCancel: { pickingDays = false })
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
         }
     }
 
@@ -288,14 +321,14 @@ struct PlaybackHistoryView: View {
                 Button(L10n.text("Done")) { managing = false; selected.removeAll() }.accessibilityIdentifier("history.manage")
             }
         } else {
-            if !Self.sourcesInMore { ToolbarItem(placement: .primaryAction) { HistorySourceFilterMenu(picked: $pickedSource) } }
+            if !Self.sourcesInMore { ToolbarItem(placement: .primaryAction) { HistorySourceFilterMenu(picked: $pickedSource, pickedDayCount: pickedDays.count, pickDays: { pickingDays = true }) } }
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.text("Manage history"), systemImage: "checklist") { managing = true }.accessibilityIdentifier("history.manage")
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if Self.sourcesInMore {
-                        HistorySourceFilterMenu(picked: $pickedSource)
+                        HistorySourceFilterMenu(picked: $pickedSource, pickedDayCount: pickedDays.count, pickDays: { pickingDays = true })
                         Divider()
                     }
                     posterSizeMenu
@@ -359,7 +392,7 @@ struct PlaybackHistoryView: View {
                 Button(L10n.text("Done")) { managing = false; selected.removeAll() }
                     .controlButton(prominent: true).accessibilityIdentifier("history.manage")
             } else {
-                HistorySourceFilterMenu().controlButton()
+                HistorySourceFilterMenu(pickedDayCount: pickedDays.count, pickDays: { pickingDays = true }).controlButton()
                 Button { managing = true } label: {
                     Label(L10n.text("Manage history"), systemImage: "checklist").lineLimit(1).fixedSize()
                 }
@@ -1014,6 +1047,8 @@ struct HistorySourceFilterMenu: View {
     /// The source the page is narrowed to (#10816).
     @Binding var picked: String?
     #endif
+    var pickedDayCount = 0
+    var pickDays: () -> Void = {}
     private var history: PlaybackHistory { store.playbackHistory }
 
     private struct Source: Identifiable {
@@ -1065,6 +1100,14 @@ struct HistorySourceFilterMenu: View {
                     }
                     .accessibilityIdentifier("history.source." + SourceLists.accessibilityID(source.id))
                 }
+                Divider()
+                // Narrow to picked days (#11800), after the sources in this menu.
+                Button { pickDays() } label: {
+                    Label(pickedDayCount > 0 ? L10n.text("Filter by Date") + " · " + L10n.text("%lld days selected", pickedDayCount)
+                                             : L10n.text("Filter by Date"),
+                          menuIcon: "calendar.badge.clock")
+                }
+                .accessibilityIdentifier("history.filterByDate")
             } label: {
                 Label(L10n.text("Sources in History"), toolbarIcon: "line.3.horizontal.decrease").lineLimit(1)
             }
