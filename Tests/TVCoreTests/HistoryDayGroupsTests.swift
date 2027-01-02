@@ -58,3 +58,46 @@ private func entry(_ video: String, watchedAt: Date) -> PlaybackHistoryEntry {
     let groups = HistoryDayGroups.groups(entries, calendar: calendar, now: now)
     #expect(groups.map(\.day) == [date(2027, 1, 2, 0), date(2027, 1, 1, 0)])
 }
+
+@Test func historyDayLabelReadsTodayAllDayNeverHoursAgo() {
+    // Watched just after midnight, read that evening: still "Today", not "15 hours ago".
+    let evening = date(2027, 1, 2, 20)
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 2, 0), calendar: calendar, now: evening) == .today)
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 2, 23), calendar: calendar, now: evening) == .today)
+    // Previous day, even at 23:59, is yesterday; two days back is the day before
+    // yesterday; three days back is just its date.
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 1, 23), calendar: calendar, now: evening) == .yesterday)
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 31, 23), calendar: calendar, now: evening) == .dayBeforeYesterday)
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 30, 23), calendar: calendar, now: evening) == .date)
+}
+
+@Test func historyDayLabelTurnsOverAtMidnight() {
+    // One minute either side of midnight flips today/yesterday.
+    let justAfter = calendar.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 0, minute: 1))!
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 2, 0), calendar: calendar, now: justAfter) == .today)
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 1, 23), calendar: calendar, now: justAfter) == .yesterday)
+    // The whole ladder shifts at midnight: what was yesterday becomes the day
+    // before, and what was the day before becomes a plain date.
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 31, 23), calendar: calendar, now: justAfter) == .dayBeforeYesterday)
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 30, 23), calendar: calendar, now: justAfter) == .date)
+}
+
+@Test func historyDayLabelUsesItsCalendarsTimezone() {
+    // 2027-01-02 04:00 in Shanghai is still 2027-01-01 in UTC: the same instant is
+    // today in one calendar and a future (clamped today) / yesterday boundary in the other.
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = date(2027, 1, 2, 4) // Shanghai
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 2, 1), calendar: calendar, now: now) == .today)
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 1, 20), calendar: calendar, now: now) == .yesterday)
+    // In UTC that "yesterday evening" record is the same UTC day as now.
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 1, 20), calendar: utc, now: now) == .today)
+    // Two calendar days back in Shanghai is only one in UTC.
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 31, 20), calendar: calendar, now: now) == .dayBeforeYesterday)
+    #expect(HistoryDayGroups.label(for: date(2026, 12, 31, 20), calendar: utc, now: now) == .yesterday)
+}
+
+@Test func historyDayLabelClampsFutureToToday() {
+    let now = date(2027, 1, 2, 20)
+    #expect(HistoryDayGroups.label(for: date(2027, 1, 5), calendar: calendar, now: now) == .today)
+}
