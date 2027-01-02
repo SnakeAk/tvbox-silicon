@@ -114,6 +114,7 @@
 "No file was handed over." = "沒有收到檔案。";
 "No Sources Yet" = "尚未匯入隨選來源";
 "Add a TVBox subscription in Settings." = "在設定中新增 TVBox 訂閱。";
+"Filter by Date" = "日期篩選";
 "Find a source" = "尋找訂閱中的來源";
 "Find a subscription" = "尋找訂閱";
 "No Matching Subscriptions" = "沒有符合的訂閱";
@@ -5835,6 +5836,7 @@
 
 /* #10945 */
 "%lld Music Videos" = "共 %lld 支 MV";
+"%lld days selected" = "已選 %lld 天";
 /* #11494 */
 "Java Plugins" = "Java 外掛";
 "Node.js Runtime" = "Node.js 執行環境";
