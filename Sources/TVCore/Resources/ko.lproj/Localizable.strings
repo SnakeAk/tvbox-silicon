@@ -114,6 +114,7 @@
 "No file was handed over." = "파일이 전달되지 않았습니다.";
 "No Sources Yet" = "아직 소스 없음";
 "Add a TVBox subscription in Settings." = "설정에서 TVBox 구독을 추가하세요.";
+"Filter by Date" = "날짜로 필터";
 "Find a source" = "소스 찾기";
 "Find a subscription" = "구독 찾기";
 "No Matching Subscriptions" = "일치하는 구독 없음";
@@ -5837,6 +5838,7 @@
 
 /* #10945 */
 "%lld Music Videos" = "MV %lld개";
+"%lld days selected" = "%lld일 선택됨";
 /* #11494 */
 "Java Plugins" = "Java 플러그인";
 "Node.js Runtime" = "Node.js 런타임";
