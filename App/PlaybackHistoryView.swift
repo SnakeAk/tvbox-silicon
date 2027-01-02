@@ -215,13 +215,16 @@ struct PlaybackHistoryView: View {
 
     /// A day's date over its titles (#11800), pinned while that day scrolls under it
     /// and replaced by the next day's. Glass like the page's bars, so it reads as part
-    /// of the page rather than a label pasted on; today and yesterday say so.
+    /// of the page rather than a label pasted on; today, yesterday and the day before say so.
     private func dateHeader(_ day: Date) -> some View {
-        let calendar = Calendar.current
         let date = day.formatted(Date.FormatStyle().year().month().day().locale(L10n.locale))
-        let title = calendar.isDateInToday(day) || calendar.isDateInYesterday(day)
-            ? day.formatted(.relative(presentation: .named).locale(L10n.locale)) + " · " + date
-            : date
+        let title: String
+        switch HistoryDayGroups.label(for: day) {
+        case .today: title = L10n.text("Today") + " · " + date
+        case .yesterday: title = L10n.text("Yesterday") + " · " + date
+        case .dayBeforeYesterday: title = L10n.text("Day Before Yesterday") + " · " + date
+        case .date: title = date
+        }
         return Text(title)
             .font(.subheadline.weight(.semibold))
             .monospacedDigit()
