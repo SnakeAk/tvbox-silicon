@@ -51,7 +51,10 @@ public enum HistoryDayFilter {
         let first = month.start
         let blanks = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
         return Array(repeating: nil, count: blanks)
+            // Normalized to start-of-day: adding days across a DST shift that skips
+            // midnight can land at 01:00, which would miss the picked/recorded sets.
             + days.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: first) }
+                .map { calendar.startOfDay(for: $0) }
     }
 
     /// The start of the month `offset` months from the month holding `date`, for the

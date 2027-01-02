@@ -19,6 +19,24 @@ public enum HistoryDayGroups {
         min(calendar.startOfDay(for: entry.updatedAt), calendar.startOfDay(for: now))
     }
 
+    /// How a group's day reads over its titles: today, yesterday and the day before
+    /// say so; any other day is just its date. Classified by calendar day, never by hours elapsed, so a
+    /// title watched at 00:01 still reads "Today" that evening (a relative format over
+    /// start-of-day would say "15 hours ago"). A future day counts as today, matching
+    /// the clamp in `day(of:calendar:now:)`.
+    public enum DayLabel: Equatable, Sendable { case today, yesterday, dayBeforeYesterday, date }
+
+    public static func label(for day: Date, calendar: Calendar = .current, now: Date = Date()) -> DayLabel {
+        let day = calendar.startOfDay(for: day)
+        let today = calendar.startOfDay(for: now)
+        if day >= today { return .today }
+        switch calendar.dateComponents([.day], from: day, to: today).day {
+        case 1: return .yesterday
+        case 2: return .dayBeforeYesterday
+        default: return .date
+        }
+    }
+
     /// Entries grouped by day, newest day first. Entries keep their given order inside a
     /// day, and a day's entries gather into one group even if the input interleaves days
     /// (a filtered or merged list need not be perfectly sorted). History holds at most
