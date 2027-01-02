@@ -114,6 +114,7 @@
 "No file was handed over." = "No file was handed over.";
 "No Sources Yet" = "No Sources Yet";
 "Add a TVBox subscription in Settings." = "Add a TVBox subscription in Settings.";
+"Filter by Date" = "Filter by Date";
 "Find a source" = "Find a source";
 "Find a subscription" = "Find a subscription";
 "No Matching Subscriptions" = "No Matching Subscriptions";
@@ -5837,6 +5838,7 @@
 
 /* #10945 */
 "%lld Music Videos" = "%lld Music Videos";
+"%lld days selected" = "%lld days selected";
 /* #11494 */
 "Java Plugins" = "Java Plugins";
 "Node.js Runtime" = "Node.js Runtime";
