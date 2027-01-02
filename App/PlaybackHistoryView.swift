@@ -98,7 +98,15 @@ struct PlaybackHistoryView: View {
             }
         }
         .screenBackdrop()
-        .overlay { if pickingDays { calendarOverlay } }
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $pickingDays) { calendarSheet }
+        #else
+        .sheet(isPresented: $pickingDays) {
+            calendarSheet
+                .presentationDetents([.medium, .large])
+                .discoverSheetSize(width: 560, height: 480)
+        }
+        #endif
         .animation(.smooth(duration: 0.25), value: pickingDays)
         .historyDetailsDestination()
         .tabTitle(L10n.text("Playback History"))
@@ -215,22 +223,16 @@ struct PlaybackHistoryView: View {
             }
             .pageContainer()
         }
-        // The calendar's dim takes every touch; the page does not scroll under it.
-        .scrollDisabled(pickingDays)
     }
 
-    /// Dim plus calendar; Done narrows the page to the picked days, cancelling changes nothing.
-    private var calendarOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.35).ignoresSafeArea().contentShape(Rectangle())
-                .onTapGesture { pickingDays = false }
-                .accessibilityLabel(L10n.text("Cancel"))
-            HistoryCalendarView(pickedDays: pickedDays,
-                                daysWithRecords: HistoryDayFilter.daysWithRecords(visibleEntries),
-                                onDone: { days in pickedDays = days; pickingDays = false },
-                                onCancel: { pickingDays = false })
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
-        }
+    /// Calendar in a system presentation (sheet detents on iPhone — landscape
+    /// adapts full-screen, never clipped — 560x480 on iPad/Mac, full-screen
+    /// cover on Apple TV). Done narrows the page; dismissing changes nothing.
+    private var calendarSheet: some View {
+        HistoryCalendarView(pickedDays: pickedDays,
+                            daysWithRecords: HistoryDayFilter.daysWithRecords(visibleEntries),
+                            onDone: { days in pickedDays = days; pickingDays = false },
+                            onCancel: { pickingDays = false })
     }
 
     #if os(iOS)

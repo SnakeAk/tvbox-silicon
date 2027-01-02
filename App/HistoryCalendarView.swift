@@ -2,10 +2,10 @@ import SwiftUI
 import TVCore
 
 /// Picking the days Playback History narrows to (#11800): a month of day cells in a
-/// glass panel over the page. Days holding titles are marked; dragging across cells
+/// system sheet. Days holding titles are marked; dragging across cells
 /// picks or unpicks them, swiping the month title (or its chevrons) changes month,
 /// and the choice is by day, so it survives moving between months. The panel edits a
-/// draft: Done hands it back, tapping outside (the page's dim) cancels it.
+/// draft: Done hands it back; dismissing the sheet cancels it.
 struct HistoryCalendarView: View {
     /// Days holding titles, marked with a dot and the accent colour.
     let daysWithRecords: Set<Date>
@@ -35,22 +35,42 @@ struct HistoryCalendarView: View {
         _month = State(initialValue: HistoryDayFilter.month(containing: anchor, offsetBy: 0) ?? anchor)
     }
 
-    var body: some View {
-        VStack(spacing: 14) {
-            titleRow
-            dayGrid
-            footer
-        }
-        .padding(18)
+    /// Cell sizes from the space the system presentation gives us: the sheet
+    /// (detents on iPhone, 560x480 on iPad/Mac, full screen on Apple TV) owns
+    /// the outer size, so cells just share the width and fit the height.
+    private struct Metrics {
+        var cellWidth: CGFloat
+        var cellHeight: CGFloat
+    }
+
+    private func metrics(in size: CGSize) -> Metrics {
         #if os(tvOS)
-        .frame(width: 560)
+        // Big cells and type for the remote, across the full screen.
+        let cellWidth = (min(size.width, 1100) - 96 - 24) / 7
+        return Metrics(cellWidth: cellWidth, cellHeight: 88)
         #else
-        .frame(width: 340)
+        let cellWidth = (size.width - 36 - 24) / 7
+        // Title, six rows and footer share the sheet height; never below 36.
+        let cellHeight = min(56, max(36, (size.height - 150) / 6))
+        return Metrics(cellWidth: cellWidth, cellHeight: cellHeight)
         #endif
-        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityIdentifier("history.calendar")
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 14) {
+                titleRow
+                dayGrid(metrics(in: geo.size))
+                footer
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("history.calendar")
+        }
         #if os(tvOS)
-        // The remote's Back cancels the draft, as tapping the dim does elsewhere.
+        .padding(.horizontal, 48)
+        // The remote's Back cancels the draft.
         .onExitCommand { onCancel() }
         #endif
     }
@@ -97,26 +117,26 @@ struct HistoryCalendarView: View {
     /// Seven columns of day cells. Off Apple TV one drag picks across cells (the first
     /// cell decides pick or unpick); on Apple TV each cell is a focusable button the
     /// remote toggles, since there is no finger to drag.
-    private var dayGrid: some View {
-        let columns = Array(repeating: GridItem(.fixed(cellWidth), spacing: 4), count: 7)
+    private func dayGrid(_ metrics: Metrics) -> some View {
+        let columns = Array(repeating: GridItem(.fixed(metrics.cellWidth), spacing: 4), count: 7)
         return LazyVGrid(columns: columns, spacing: 4) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
                 if let day {
                     #if os(tvOS)
-                    Button { toggle(day) } label: { dayCell(day) }
+                    Button { toggle(day) } label: { dayCell(day, height: metrics.cellHeight) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("history.calendar.day")
                     #else
                     // Focusable and VoiceOver-actionable without a Button, whose
                     // tap would fight the grid's drag-to-pick gesture.
-                    dayCell(day)
+                    dayCell(day, height: metrics.cellHeight)
                         .focusable()
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { toggle(day) }
                         .accessibilityIdentifier("history.calendar.day")
                     #endif
                 } else {
-                    Color.clear.frame(height: cellHeight)
+                    Color.clear.frame(height: metrics.cellHeight)
                 }
             }
         }
@@ -125,7 +145,7 @@ struct HistoryCalendarView: View {
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named("historyCalendarGrid"))
                 .onChanged { value in
-                    guard let day = day(at: value.location) else { return }
+                    guard let day = day(at: value.location, metrics: metrics) else { return }
                     if drag == nil {
                         drag = HistoryDayFilter.DragSelection(startingOn: day, picked: picked)
                     }
@@ -136,15 +156,7 @@ struct HistoryCalendarView: View {
         #endif
     }
 
-    #if os(tvOS)
-    private var cellWidth: CGFloat { 70 }
-    private var cellHeight: CGFloat { 64 }
-    #else
-    private var cellWidth: CGFloat { 40 }
-    private var cellHeight: CGFloat { 44 }
-    #endif
-
-    private func dayCell(_ day: Date) -> some View {
+    private func dayCell(_ day: Date, height cellHeight: CGFloat) -> some View {
         let isPicked = picked.contains(day)
         let hasRecords = daysWithRecords.contains(day)
         return VStack(spacing: 2) {
@@ -169,13 +181,9 @@ struct HistoryCalendarView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            #if os(tvOS)
-            // No dim to tap on Apple TV, so cancelling needs its own control
-            // (Back does the same, via onExitCommand above).
             Button(L10n.text("Cancel")) { onCancel() }
                 .controlButton()
                 .accessibilityIdentifier("history.calendar.cancel")
-            #endif
             Button(L10n.text("Clear")) { picked.removeAll() }
                 .controlButton()
                 .disabled(picked.isEmpty)
@@ -204,7 +212,9 @@ struct HistoryCalendarView: View {
     /// The day under a point in the grid, from the grid's own size: cells are laid out
     /// in fixed columns and rows, so the point names its cell without collecting
     /// frames. Points in the gaps or on a blank cell pick nothing.
-    private func day(at point: CGPoint) -> Date? {
+    private func day(at point: CGPoint, metrics: Metrics) -> Date? {
+        let cellWidth = metrics.cellWidth
+        let cellHeight = metrics.cellHeight
         let rows = (cells.count + 6) / 7
         let width = 7 * cellWidth + 6 * 4
         let height = CGFloat(rows) * cellHeight + CGFloat(max(rows - 1, 0)) * 4
