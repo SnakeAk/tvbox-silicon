@@ -1693,6 +1693,7 @@
 "Anime Airing Today" = "今日のアニメ";
 "Series Airing Today" = "今日のドラマ";
 "Day" = "曜日";
+"Day Before Yesterday" = "一昨日";
 
 // Manga (Venera comic sources)
 "%@, last read" = "%@、前回ここまで";
