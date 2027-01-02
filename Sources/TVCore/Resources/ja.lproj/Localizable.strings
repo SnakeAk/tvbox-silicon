@@ -114,6 +114,7 @@
 "No file was handed over." = "ファイルが渡されませんでした。";
 "No Sources Yet" = "ソースはまだありません";
 "Add a TVBox subscription in Settings." = "設定で TVBox 配信設定を追加してください。";
+"Filter by Date" = "日付で絞り込み";
 "Find a source" = "ソースを検索";
 "Find a subscription" = "配信設定を検索";
 "No Matching Subscriptions" = "一致する配信設定はありません";
@@ -5837,6 +5838,7 @@
 
 /* #10945 */
 "%lld Music Videos" = "%lld 本の MV";
+"%lld days selected" = "%lld日を選択中";
 /* #11494 */
 "Java Plugins" = "Java プラグイン";
 "Node.js Runtime" = "Node.js ランタイム";
