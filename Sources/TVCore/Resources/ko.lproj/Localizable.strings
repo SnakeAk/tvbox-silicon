@@ -1693,6 +1693,7 @@
 "Anime Airing Today" = "오늘 방영 애니메이션";
 "Series Airing Today" = "오늘 방영 드라마";
 "Day" = "요일";
+"Day Before Yesterday" = "그저께";
 
 // Manga (Venera comic sources)
 "%@, last read" = "%@, 마지막으로 읽음";
