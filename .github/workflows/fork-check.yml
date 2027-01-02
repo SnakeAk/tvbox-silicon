@@ -1,0 +1,159 @@
+# Fork-only checks for SnakeAk/tvbox-silicon. NEVER include this file in an upstream PR:
+# upstream has no app CI, so the fork's macOS runner is where code is really compiled and
+# the TVCore tests really run before a PR is opened there.
+name: fork-check
+
+# Pull requests only (plus manual runs): a push trigger as well would run every
+# check twice for a branch with an open PR, and the native builds are the slow part.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false  # web uploads land as many commits; never cancel a running/queued check
+
+env:
+  # Both jobs only need the Mac slice; building every platform's mpv is minutes
+  # spent on libraries nothing here links.
+  MPV_SLICES: macos-arm64
+
+jobs:
+  # Build the native libraries once and save them to cache; the test and app
+  # jobs below only restore. Previously both jobs built from zero in parallel
+  # under one cache key, queueing for scarce macOS runners and racing the cache.
+  native-cache:
+    name: Native libraries cache
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cache native libraries (build + save)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+            ~/Library/Caches/tvbox-mpv
+            ~/Library/Caches/tvbox-aether
+            ~/Library/Caches/tvbox-node
+            build
+            .build
+          key: native-build-${{ runner.os }}-${{ hashFiles('Scripts/build-apple-*.sh', 'Scripts/build-*-host.sh', 'Packages/AetherBridge/Package.resolved') }}
+          restore-keys: native-build-${{ runner.os }}-
+      - name: Build native libraries
+        run: |
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
+          Scripts/build-apple-mpv.sh
+          Scripts/build-apple-aether.sh
+
+  tvcore-tests:
+    needs: native-cache
+    name: TVCore tests (history dates)
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      # The native libraries TVCore links (FFmpeg, libass, sherpa-onnx, mpv, Aether)
+      # build into ~/Library/Caches/tvbox-* and link from build/; cache both so only
+      # the first run pays for them. Keyed on the build scripts, so a recipe change
+      # rebuilds instead of linking a stale library.
+      - name: Restore native libraries
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+            ~/Library/Caches/tvbox-mpv
+            ~/Library/Caches/tvbox-aether
+            ~/Library/Caches/tvbox-node
+            build
+            .build
+          key: native-build-${{ runner.os }}-${{ hashFiles('Scripts/build-apple-*.sh', 'Scripts/build-*-host.sh', 'Packages/AetherBridge/Package.resolved') }}
+          restore-keys: native-build-${{ runner.os }}-
+
+      - name: Build native libraries
+        run: |
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
+          Scripts/build-apple-mpv.sh
+          Scripts/build-apple-aether.sh
+
+      - name: History date tests
+        run: swift test --filter 'HistoryDayGroups|HistoryDayFilter|HistorySwipeSelection|PlaybackHistory'
+
+      # After the tests and non-blocking: the check currently fails on pre-existing
+      # English drift upstream (Visual Preview / Cover Picture aliases), which is
+      # not this branch's doing and must not keep the tests from running. The
+      # output still shows in the log for whoever fixes the drift.
+      - name: Localization check (non-blocking, pre-existing drift)
+        continue-on-error: true
+        run: python3 Scripts/check-localizations.py
+
+  macos-build:
+    needs: native-cache
+    name: macOS app build
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Restore native libraries
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+            ~/Library/Caches/tvbox-mpv
+            ~/Library/Caches/tvbox-aether
+            ~/Library/Caches/tvbox-node
+            build
+            .build
+          key: native-build-${{ runner.os }}-${{ hashFiles('Scripts/build-apple-*.sh', 'Scripts/build-*-host.sh', 'Packages/AetherBridge/Package.resolved') }}
+          restore-keys: native-build-${{ runner.os }}-
+
+      # The Mac target bundles the Java, Node and Python runtime hosts as folder
+      # resources (Docs/DEVELOPMENT.md "Prepare the project"); a fresh checkout
+      # has none of build/JavaHost, build/ScriptHost or build/PythonHost, so the
+      # app build fails without building them first. JDK 19 + Maven for the Java
+      # host, uv for the Python host; the script host downloads its own Node.
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '19', cache: maven }
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Maven and XcodeGen
+        run: brew install maven xcodegen
+
+      - name: Build runtime hosts
+        run: |
+          Scripts/build-java-host.sh
+          Scripts/build-script-host.sh
+          Scripts/build-python-host.sh
+
+      - name: Build native libraries
+        run: |
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
+          Scripts/build-apple-mpv.sh
+          Scripts/build-apple-aether.sh
+
+      # App sources are globbed from App/ in project.yml, so a new file needs the
+      # project regenerated before it is compiled at all.
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build macOS app (unsigned)
+        run: |
+          xcodebuild -project TVBox.xcodeproj -scheme TVBox-macOS \
+            -destination 'platform=macOS' -derivedDataPath build/DerivedData-mac \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build

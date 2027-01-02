@@ -14,6 +14,12 @@ struct PlaybackHistoryView: View {
     #if !os(tvOS)
     @StoredSetting(HistoryPosterSize.key) private var posterSize = HistoryPosterSize.medium
     #endif
+    /// Dates over each day's titles (#11800); off keeps the flat grid the page always had.
+    @StoredSetting(HistoryDateHeaders.key) private var showsDateHeaders = false
+    /// The days the page is narrowed to (#11800); empty shows every day.
+    @State private var pickedDays = Set<Date>()
+    /// The calendar is open picking days: date headers stand aside until it closes.
+    @State private var pickingDays = false
     #if os(iOS)
     @State private var selectionFrames: [String: CGRect] = [:]
     @State private var swipe: HistorySwipeSelection?
@@ -38,8 +44,20 @@ struct PlaybackHistoryView: View {
         history.entries.contains { !store.hiddenSources.contains($0.context) }
     }
     private var entries: [PlaybackHistoryEntry] {
-        visibleEntries.filter { kind.keeps($0, store: store) }
+        HistoryDayFilter.filter(visibleEntries, pickedDays: pickedDays)
+            .filter { kind.keeps($0, store: store) }
             .filter { query.isEmpty || $0.context.videoName.localizedCaseInsensitiveContains(query) || $0.context.sourceName.localizedCaseInsensitiveContains(query) }
+    }
+    /// Date headers as drawn: the stored switch, standing aside while days are picked.
+    private var effectiveShowsDateHeaders: Bool { showsDateHeaders && !pickingDays }
+    /// The menu's date switch. Turning dates on by hand clears any picked days, so the
+    /// page shows every day grouped; the calendar's Done sets the switch itself and
+    /// keeps its days, which is how the headers take over the filtered page.
+    private var dateHeadersBinding: Binding<Bool> {
+        Binding { showsDateHeaders } set: { on in
+            if on { pickedDays.removeAll() }
+            showsDateHeaders = on
+        }
     }
     /// Whether the history holds more than one kind, so splitting them helps (#6933, #3059).
     private var showsKindFilter: Bool {
@@ -58,14 +76,19 @@ struct PlaybackHistoryView: View {
                           action: L10n.text("Browse Sources"), actionSymbol: AppSection.sites.icon, perform: { store.section = .sites })
             } else {
                 content.browseSearchable(text: $query, prompt: L10n.text("Search history"))
+                    // While days are picked the page under the calendar takes no
+                    // touches and no focus; the overlay above it stays live.
+                    .disabled(pickingDays)
             }
         }
         .screenBackdrop()
+        .overlay { if pickingDays { calendarOverlay } }
+        .animation(.smooth(duration: 0.25), value: pickingDays)
         .historyDetailsDestination()
         .tabTitle(L10n.text("Playback History"))
         #if !os(tvOS)
         // The page's actions live in the bar and, while managing, on a floating bar: both are the system's Liquid Glass.
-        .toolbar { if hasEligibleHistory { barActions } }
+        .toolbar { if hasEligibleHistory && !pickingDays { barActions } }
         .safeAreaInset(edge: .bottom, spacing: 0) { if managing { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .animation(.smooth(duration: 0.25), value: managing)
         #endif
@@ -103,7 +126,8 @@ struct PlaybackHistoryView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+            LazyVStack(alignment: .leading, spacing: Layout.headerSpacing,
+                       pinnedViews: effectiveShowsDateHeaders ? [.sectionHeaders] : []) {
                 if let error = history.persistenceError {
                     StatusNotice(text: L10n.text("Unable to save playback history: %@", error))
                 }
@@ -117,47 +141,120 @@ struct PlaybackHistoryView: View {
                     .accessibilityIdentifier("history.source.picked")
                 }
                 #endif
-                if showsKindFilter { kindFilter }
-                header
-                LazyVGrid(columns: columns, spacing: Layout.gridRowSpacing) {
-                    ForEach(entries) { entry in
-                        HistoryCard(entry: entry, selection: managing ? selected.contains(entry.id) : nil, details: true,
-                                    removesFolded: removesFolded,
-                                    action: managing ? { tap(entry) } : nil)
-                        #if os(iOS)
-                        .background {
-                            if managing {
-                                GeometryReader { geometry in
-                                    Color.clear.preference(key: SelectionFrames.self,
-                                        value: [entry.id: geometry.frame(in: .named(Self.selectionSpace))])
-                                }
-                            }
-                        }
-                        #endif
+                #if !os(tvOS)
+                if !pickedDays.isEmpty {
+                    // A tap shows every day again, as the picked source's chip does.
+                    Chip(title: L10n.text("%lld days selected", pickedDays.count), selected: true, symbol: "xmark") {
+                        selected.removeAll(); pickedDays.removeAll()
                     }
-                }
-                #if os(iOS)
-                .onPreferenceChange(SelectionFrames.self) { selectionFrames = $0 }
-                .modifier(SwipeSelectionGesture(active: managing, space: Self.selectionSpace, fallback: selectionSwipe, changed: { selectionMoved(from: $0, to: $1) }) {
-                    swipe = nil; ignoredSwipe = false
-                })
-                // Around the gesture too, which reads its places in it.
-                .coordinateSpace(name: Self.selectionSpace)
-                .onChange(of: swiping) { _, active in
-                    if !active { swipe = nil; ignoredSwipe = false }
-                }
-                .onChange(of: entries.map(\.id)) {
-                    // A new filter/profile or changed history invalidates the hit targets for this drag.
-                    if swiping { swipe = nil; ignoredSwipe = true }
-                }
-                .onChange(of: managing) {
-                    swipe = nil
-                    if swiping { ignoredSwipe = true }
+                    .accessibilityHint(L10n.text("Removes this filter"))
+                    .accessibilityIdentifier("history.days.picked")
                 }
                 #endif
-                .tvFocusSection()
+                if showsKindFilter { kindFilter }
+                header
+                if effectiveShowsDateHeaders {
+                    ForEach(HistoryDayGroups.groups(entries)) { group in
+                        Section {
+                            cardGrid(group.entries)
+                        } header: {
+                            dateHeader(group.day)
+                        }
+                    }
+                } else {
+                    cardGrid(entries)
+                }
             }
+            #if os(iOS)
+            .onPreferenceChange(SelectionFrames.self) { selectionFrames = $0 }
+            .modifier(SwipeSelectionGesture(active: managing, space: Self.selectionSpace, fallback: selectionSwipe, changed: { selectionMoved(from: $0, to: $1) }) {
+                swipe = nil; ignoredSwipe = false
+            })
+            // Around the gesture too, which reads its places in it.
+            .coordinateSpace(name: Self.selectionSpace)
+            .onChange(of: swiping) { _, active in
+                if !active { swipe = nil; ignoredSwipe = false }
+            }
+            .onChange(of: entries.map(\.id)) {
+                // A new filter/profile or changed history invalidates the hit targets for this drag.
+                if swiping { swipe = nil; ignoredSwipe = true }
+            }
+            .onChange(of: managing) {
+                swipe = nil
+                if swiping { ignoredSwipe = true }
+            }
+            #endif
+            .tvFocusSection()
             .pageContainer()
+        }
+        // The calendar's dim takes every touch, and the page does not scroll under it.
+        .scrollDisabled(pickingDays)
+    }
+
+    /// One grid of history cards, flat or under a day's date header; the columns and
+    /// card size are the page's either way.
+    private func cardGrid(_ list: [PlaybackHistoryEntry]) -> some View {
+        LazyVGrid(columns: columns, spacing: Layout.gridRowSpacing) {
+            ForEach(list) { entry in
+                HistoryCard(entry: entry, selection: managing ? selected.contains(entry.id) : nil, details: true,
+                            removesFolded: removesFolded,
+                            action: managing ? { tap(entry) } : nil)
+                #if os(iOS)
+                .background {
+                    if managing {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: SelectionFrames.self,
+                                value: [entry.id: geometry.frame(in: .named(Self.selectionSpace))])
+                        }
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    /// A day's date over its titles (#11800), pinned while that day scrolls under it
+    /// and replaced by the next day's. Glass like the page's bars, so it reads as part
+    /// of the page rather than a label pasted on; today, yesterday and the day before say so.
+    private func dateHeader(_ day: Date) -> some View {
+        let date = day.formatted(Date.FormatStyle().year().month().day().locale(L10n.locale))
+        let title: String
+        switch HistoryDayGroups.label(for: day) {
+        case .today: title = L10n.text("Today") + " · " + date
+        case .yesterday: title = L10n.text("Yesterday") + " · " + date
+        case .dayBeforeYesterday: title = L10n.text("Day Before Yesterday") + " · " + date
+        case .date: title = date
+        }
+        return Text(title)
+            .font(.subheadline.weight(.semibold))
+            .monospacedDigit()
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .glassSurface(.regular, in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The day calendar over the page (#11800): a dim that cancels on tap and takes
+    /// every touch, so picking days never scrolls the history under it. Done keeps
+    /// the picked days and turns date headers on over them; cancelling changes
+    /// nothing, headers included.
+    private var calendarOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { pickingDays = false }
+                .accessibilityLabel(L10n.text("Cancel"))
+            HistoryCalendarView(pickedDays: pickedDays,
+                                daysWithRecords: HistoryDayFilter.daysWithRecords(visibleEntries),
+                                onDone: { days in
+                                    pickedDays = days
+                                    showsDateHeaders = true
+                                    pickingDays = false
+                                },
+                                onCancel: { pickingDays = false })
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
         }
     }
 
@@ -249,14 +346,14 @@ struct PlaybackHistoryView: View {
                 Button(L10n.text("Done")) { managing = false; selected.removeAll() }.accessibilityIdentifier("history.manage")
             }
         } else {
-            if !Self.sourcesInMore { ToolbarItem(placement: .primaryAction) { HistorySourceFilterMenu(picked: $pickedSource) } }
+            if !Self.sourcesInMore { ToolbarItem(placement: .primaryAction) { HistorySourceFilterMenu(picked: $pickedSource, showsDateHeaders: dateHeadersBinding, pickedDayCount: pickedDays.count, pickDays: { pickingDays = true }) } }
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.text("Manage history"), systemImage: "checklist") { managing = true }.accessibilityIdentifier("history.manage")
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if Self.sourcesInMore {
-                        HistorySourceFilterMenu(picked: $pickedSource)
+                        HistorySourceFilterMenu(picked: $pickedSource, showsDateHeaders: dateHeadersBinding, pickedDayCount: pickedDays.count, pickDays: { pickingDays = true })
                         Divider()
                     }
                     posterSizeMenu
@@ -320,7 +417,7 @@ struct PlaybackHistoryView: View {
                 Button(L10n.text("Done")) { managing = false; selected.removeAll() }
                     .controlButton(prominent: true).accessibilityIdentifier("history.manage")
             } else {
-                HistorySourceFilterMenu().controlButton()
+                HistorySourceFilterMenu(showsDateHeaders: dateHeadersBinding, pickedDayCount: pickedDays.count, pickDays: { pickingDays = true }).controlButton()
                 Button { managing = true } label: {
                     Label(L10n.text("Manage history"), systemImage: "checklist").lineLimit(1).fixedSize()
                 }
@@ -975,6 +1072,12 @@ struct HistorySourceFilterMenu: View {
     /// The source the page is narrowed to (#10816).
     @Binding var picked: String?
     #endif
+    /// Dates over each day's titles (#11800), after the sources in this menu.
+    @Binding var showsDateHeaders: Bool
+    /// How many days the page is narrowed to, marked on the calendar's row.
+    var pickedDayCount = 0
+    /// Opens the day calendar over the page.
+    var pickDays: () -> Void = {}
     private var history: PlaybackHistory { store.playbackHistory }
 
     private struct Source: Identifiable {
@@ -1026,6 +1129,17 @@ struct HistorySourceFilterMenu: View {
                     }
                     .accessibilityIdentifier("history.source." + SourceLists.accessibilityID(source.id))
                 }
+                Divider()
+                // Dates after sources, the calendar after dates (#11800): one menu
+                // for how the page is narrowed and grouped.
+                Toggle(L10n.text("Show Dates"), menuIcon: "calendar", isOn: $showsDateHeaders)
+                    .accessibilityIdentifier("history.showDates")
+                Button { pickDays() } label: {
+                    Label(pickedDayCount > 0 ? L10n.text("Filter by Date") + " · " + L10n.text("%lld days selected", pickedDayCount)
+                                             : L10n.text("Filter by Date"),
+                          menuIcon: "calendar.badge.clock")
+                }
+                .accessibilityIdentifier("history.filterByDate")
             } label: {
                 Label(L10n.text("Sources in History"), toolbarIcon: "line.3.horizontal.decrease").lineLimit(1)
             }
